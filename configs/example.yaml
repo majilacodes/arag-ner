@@ -28,6 +28,8 @@ data:
   chunks_file: "data/chunks.json"
   questions_file: "data/questions.json"
   index_dir: "data/index"
+  # Optional: path to entity_cards.json (defaults to index_dir/entity_cards.json)
+  # entity_cards_file: "data/index/entity_cards.json"
 
 output:
   results_dir: "results/"

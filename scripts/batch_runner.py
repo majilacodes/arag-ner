@@ -13,6 +13,7 @@ import os
 import json
 import argparse
 import logging
+import time
 from pathlib import Path
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -23,6 +24,7 @@ from arag import LLMClient, BaseAgent, ToolRegistry, Config
 from arag.tools.keyword_search import KeywordSearchTool
 from arag.tools.semantic_search import SemanticSearchTool
 from arag.tools.read_chunk import ReadChunkTool
+from arag.tools.disambiguate_entity import DisambiguateEntityTool
 
 logging.basicConfig(level=logging.ERROR)
 
@@ -86,7 +88,18 @@ class BatchRunner:
             print("Embedding model loaded successfully!")
         else:
             print(f"Warning: Index not found at {index_file}, semantic search disabled")
-        
+
+        entity_cards_path = data_config.get("entity_cards_file")
+        if entity_cards_path:
+            entity_cards_file = Path(entity_cards_path)
+        else:
+            entity_cards_file = Path(index_dir) / "entity_cards.json"
+        if entity_cards_file.is_file():
+            tools.register(DisambiguateEntityTool(entity_cards_file=str(entity_cards_file)))
+            print(f"Entity disambiguation enabled: {entity_cards_file}")
+        else:
+            print(f"Warning: Entity cards not found at {entity_cards_file}, disambiguate_entity disabled")
+
         return tools
     
     def _load_questions(self) -> List[Dict[str, Any]]:
@@ -191,6 +204,32 @@ class BatchRunner:
                 'error': str(e)
             }
     
+    def _warmup(self):
+        """Warm up LLM/tool stack to avoid first-question cold-start failures."""
+        agent_config = self.config.get('agent', {})
+        if not agent_config.get('warmup_enabled', True):
+            return
+
+        warmup_retries = max(int(agent_config.get('warmup_retries', 2)), 0)
+        warmup_prompt = (
+            "Warmup check. Reply with exactly: WARMUP_OK. "
+            "Do not call tools."
+        )
+
+        for attempt in range(warmup_retries + 1):
+            try:
+                warmup_agent = self._create_agent()
+                warmup_agent.run(warmup_prompt)
+                print("Warmup completed.")
+                return
+            except Exception as e:
+                if attempt >= warmup_retries:
+                    print(f"Warmup failed after {attempt + 1} attempts: {e}")
+                    return
+                wait_sec = min(2 ** attempt, 4)
+                print(f"Warmup attempt {attempt + 1} failed: {e}. Retrying in {wait_sec}s...")
+                time.sleep(wait_sec)
+
     def run(self):
         """Run batch processing."""
         completed_qids = self._load_completed_qids()
@@ -206,6 +245,9 @@ class BatchRunner:
         if not pending:
             print("All questions completed!")
             return
+
+        # One-time preflight to absorb cold-start behavior before real questions.
+        self._warmup()
         
         print(f"Starting with {self.num_workers} workers...")
         

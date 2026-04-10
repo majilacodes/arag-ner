@@ -20,6 +20,44 @@ from typing import List, Dict, Any
 from tqdm import tqdm
 
 
+def resolve_device(requested: str | None) -> str:
+    """Resolve requested device to a supported runtime device."""
+    import torch
+
+    def is_mps_available() -> bool:
+        return hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+
+    def default_device() -> str:
+        if torch.cuda.is_available():
+            return "cuda:0"
+        if is_mps_available():
+            return "mps"
+        return "cpu"
+
+    if not requested:
+        return default_device()
+
+    normalized = requested.lower()
+    if normalized.startswith("cuda"):
+        if torch.cuda.is_available():
+            return requested
+        fallback = default_device()
+        print(f"Warning: Requested device '{requested}' is unavailable. Falling back to '{fallback}'.")
+        return fallback
+
+    if normalized == "mps":
+        if is_mps_available():
+            return requested
+        fallback = default_device()
+        print(f"Warning: Requested device '{requested}' is unavailable. Falling back to '{fallback}'.")
+        return fallback
+
+    if normalized == "cpu":
+        return requested
+
+    return requested
+
+
 def split_sentences(text: str) -> List[str]:
     """Split text into sentences."""
     sentences = re.split(r'[.!?\n]+', text)
@@ -53,6 +91,9 @@ def build_index(
     """Build sentence-level embedding index."""
     from sentence_transformers import SentenceTransformer
     
+    device = resolve_device(device)
+    print(f"Using device: {device}")
+
     # Load chunks
     print(f"Loading chunks from: {chunks_file}")
     chunks = load_chunks(chunks_file)

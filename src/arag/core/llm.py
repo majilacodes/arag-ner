@@ -7,6 +7,27 @@ import requests
 import tiktoken
 
 
+def _load_env_file(env_path: str = ".env") -> None:
+    """Load KEY=VALUE pairs from a .env file into os.environ (without overriding existing vars)."""
+    if not os.path.isfile(env_path):
+        return
+
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            for raw_line in f:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and key not in os.environ:
+                    os.environ[key] = value
+    except Exception:
+        # Fallback should be silent; normal env var handling still works.
+        pass
+
+
 class LLMClient:
     """Unified LLM client for OpenAI-compatible APIs."""
     
@@ -63,6 +84,7 @@ class LLMClient:
         max_tokens: int = 16384,
         reasoning_effort: str = None,
     ):
+        _load_env_file(".env")
         self.model = model or os.getenv("ARAG_MODEL", "gpt-4o-mini")
         self.api_key = api_key or os.getenv("ARAG_API_KEY")
         self.base_url = (base_url or os.getenv("ARAG_BASE_URL", "https://api.openai.com/v1")).rstrip('/')
@@ -80,6 +102,27 @@ class LLMClient:
     
     def count_tokens(self, text: str) -> int:
         return len(self.tokenizer.encode(text))
+
+    def _uses_completion_tokens(self) -> bool:
+        """Return whether model expects max_completion_tokens over max_tokens."""
+        m = self.model.lower()
+        return (
+            m.startswith("o1")
+            or m.startswith("o3")
+            or m.startswith("o4")
+            or m.startswith("gpt-5")
+        )
+
+    def _supports_custom_temperature(self) -> bool:
+        """Return whether model accepts custom temperature values."""
+        m = self.model.lower()
+        # Reasoning-style models typically reject non-default temperature.
+        return not (
+            m.startswith("o1")
+            or m.startswith("o3")
+            or m.startswith("o4")
+            or m.startswith("gpt-5")
+        )
     
     def count_message_tokens(self, messages: List[Dict[str, Any]]) -> int:
         total = 0
@@ -135,12 +178,23 @@ class LLMClient:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
+        resolved_max_tokens = max_tokens or self.max_tokens
         payload = {
             "model": self.model,
             "messages": messages,
-            "temperature": temperature if temperature is not None else self.temperature,
-            "max_tokens": max_tokens or self.max_tokens,
         }
+        if self._uses_completion_tokens():
+            payload["max_completion_tokens"] = resolved_max_tokens
+        else:
+            payload["max_tokens"] = resolved_max_tokens
+            payload["temperature"] = (
+                temperature if temperature is not None else self.temperature
+            )
+
+        if self._supports_custom_temperature():
+            payload["temperature"] = (
+                temperature if temperature is not None else self.temperature
+            )
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
