@@ -1,0 +1,345 @@
+% wenxiaobai.sty
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{wenxiaobai}[2025/05/26 Custom Wenxiaobai Style File]
+
+% Load essential packages early
+\RequirePackage{graphicx}
+\RequirePackage{fancyhdr}
+\RequirePackage{xcolor}
+\RequirePackage{environ}
+\RequirePackage[verbose=true,letterpaper]{geometry}
+\RequirePackage{tcolorbox}
+
+% Define custom colors
+\definecolor{YuanshiShallowPurple}{HTML}{E3DAFC}
+\definecolor{MyHeadingColor}{HTML}{682ECC}
+
+% --- Options ---
+\newif\if@final\@finalfalse
+\DeclareOption{final}{
+  \@finaltrue
+  \@anonymousfalse
+}
+
+\newif\if@natbib\@natbibtrue
+\DeclareOption{nonatbib}{
+  \@natbibfalse
+}
+
+\newif\if@preprint\@preprintfalse
+\DeclareOption{preprint}{
+  \@preprinttrue
+  \@anonymousfalse
+}
+
+\newif\if@anonymous\@anonymoustrue
+
+\ProcessOptions\relax
+
+% --- Fonts ---
+\renewcommand{\rmdefault}{ptm}
+\renewcommand{\sfdefault}{phv}
+
+% --- Acknowledgments ---
+\newcommand{\acksection}{\section*{\color{MyHeadingColor}Acknowledgments}}
+\NewEnviron{ack}{%
+  \acksection
+  \BODY
+}
+
+% --- Natbib ---
+\if@natbib
+  \RequirePackage{natbib}
+\fi
+
+% --- Page Geometry (set directly, not with newgeometry to avoid page break) ---
+\geometry{
+  textheight=9.3in,
+  textwidth=6.5in,
+  top=0.7in,
+  headheight=12pt,
+  headsep=25pt,
+  footskip=30pt
+}
+\AtBeginDocument{
+  \@ifpackageloaded{fullpage}
+    {\PackageWarning{wenxiaobai}{fullpage package not allowed! Overwriting formatting.}}
+    {}
+}
+
+% --- Paragraph Formatting ---
+\widowpenalty=10000
+\clubpenalty=10000
+\flushbottom
+\sloppy
+
+% --- Font Sizes ---
+\renewcommand{\normalsize}{%
+  \@setfontsize\normalsize\@xpt\@xipt
+  \abovedisplayskip      7\p@ \@plus 2\p@ \@minus 5\p@
+  \abovedisplayshortskip \z@ \@plus 3\p@
+  \belowdisplayskip      \abovedisplayskip
+  \belowdisplayshortskip 4\p@ \@plus 3\p@ \@minus 3\p@
+}
+\normalsize
+\renewcommand{\small}{%
+  \@setfontsize\small\@ixpt\@xpt
+  \abovedisplayskip      6\p@ \@plus 1.5\p@ \@minus 4\p@
+  \abovedisplayshortskip \z@  \@plus 2\p@
+  \belowdisplayskip      \abovedisplayskip
+  \belowdisplayshortskip 3\p@ \@plus 2\p@    \@minus 2\p@
+}
+\renewcommand{\footnotesize}{\@setfontsize\footnotesize\@ixpt\@xpt}
+\renewcommand{\scriptsize}{\@setfontsize\scriptsize\@viipt\@viiipt}
+\renewcommand{\tiny}{\@setfontsize\tiny\@vipt\@viipt}
+\renewcommand{\large}{\@setfontsize\large\@xiipt{14}}
+\renewcommand{\Large}{\@setfontsize\Large\@xivpt{16}}
+\renewcommand{\LARGE}{\@setfontsize\LARGE\@xviipt{20}}
+\renewcommand{\huge}{\@setfontsize\huge\@xxpt{23}}
+\renewcommand{\Huge}{\@setfontsize\Huge\@xxvpt{28}}
+
+% --- Section Headings with Custom Color ---
+\providecommand{\section}{}
+\renewcommand{\section}{%
+  \@startsection{section}{1}{\z@}%
+                  {-2.0ex \@plus -0.5ex \@minus -0.2ex}%
+                  { 1.5ex \@plus  0.3ex \@minus  0.2ex}%
+                  {\color{MyHeadingColor}\large\bf\raggedright}%
+}
+\providecommand{\subsection}{}
+\renewcommand{\subsection}{%
+  \@startsection{subsection}{2}{\z@}%
+                  {-1.8ex \@plus -0.5ex \@minus -0.2ex}%
+                  { 0.8ex \@plus  0.2ex}%
+                  {\color{MyHeadingColor}\normalsize\bf\raggedright}%
+}
+\providecommand{\subsubsection}{}
+\renewcommand{\subsubsection}{%
+  \@startsection{subsubsection}{3}{\z@}%
+                  {-1.5ex \@plus -0.5ex \@minus -0.2ex}%
+                  { 0.5ex \@plus  0.2ex}%
+                  {\color{MyHeadingColor}\normalsize\bf\raggedright}%
+}
+\providecommand{\paragraph}{}
+\renewcommand{\paragraph}{%
+  \@startsection{paragraph}{4}{\z@}%
+                  {1.5ex \@plus 0.5ex \@minus 0.2ex}%
+                  {-1em}%
+                  {\color{MyHeadingColor}\normalsize\bf}%
+}
+\providecommand{\subparagraph}{}
+\renewcommand{\subparagraph}{%
+  \@startsection{subparagraph}{5}{\z@}%
+                  {1.5ex \@plus 0.5ex \@minus 0.2ex}%
+                  {-1em}%
+                  {\color{MyHeadingColor}\normalsize\bf}%
+}
+\providecommand{\subsubsubsection}{}
+\renewcommand{\subsubsubsection}{%
+  \vskip5pt{\noindent\color{MyHeadingColor}\normalsize\rm\raggedright}%
+}
+
+% --- Float Placement ---
+\renewcommand{\topfraction      }{0.85}
+\renewcommand{\bottomfraction   }{0.4}
+\renewcommand{\textfraction     }{0.1}
+\renewcommand{\floatpagefraction}{0.7}
+
+% --- Caption Spacing ---
+\newlength{\@customabovecaptionskip}\setlength{\@customabovecaptionskip}{7\p@}
+\newlength{\@custombelowcaptionskip}\setlength{\@custombelowcaptionskip}{\z@}
+
+\setlength{\abovecaptionskip}{\@customabovecaptionskip}
+\setlength{\belowcaptionskip}{\@custombelowcaptionskip}
+
+\renewenvironment{table}
+  {\setlength{\abovecaptionskip}{\@custombelowcaptionskip}%
+   \setlength{\belowcaptionskip}{\@customabovecaptionskip}%
+   \@float{table}}
+  {\end@float}
+
+% --- Footnote Formatting ---
+\setlength{\footnotesep }{6.65\p@}
+\setlength{\skip\footins}{9\p@ \@plus 4\p@ \@minus 2\p@}
+\renewcommand{\footnoterule}{\kern-3\p@ \hrule width 12pc \kern 2.6\p@}
+\setcounter{footnote}{0}
+
+% --- Paragraph Formatting ---
+\setlength{\parindent}{\z@}
+\setlength{\parskip  }{5.5\p@}
+
+% --- List Formatting ---
+\setlength{\topsep      }{4\p@ \@plus 1\p@    \@minus 2\p@}
+\setlength{\partopsep   }{1\p@ \@plus 0.5\p@ \@minus 0.5\p@}
+\setlength{\itemsep     }{2\p@ \@plus 1\p@    \@minus 0.5\p@}
+\setlength{\parsep      }{2\p@ \@plus 1\p@    \@minus 0.5\p@}
+\setlength{\leftmargin  }{3pc}
+\setlength{\leftmargini }{\leftmargin}
+\setlength{\leftmarginii }{2em}
+\setlength{\leftmarginiii}{1.5em}
+\setlength{\leftmarginiv }{1.0em}
+\setlength{\leftmarginv  }{0.5em}
+\def\@listi  {\leftmargin\leftmargini}
+\def\@listii {\leftmargin\leftmarginii
+              \labelwidth\leftmarginii
+              \advance\labelwidth-\labelsep
+              \topsep  2\p@ \@plus 1\p@    \@minus 0.5\p@
+              \parsep  1\p@ \@plus 0.5\p@ \@minus 0.5\p@
+              \itemsep \parsep}
+\def\@listiii{\leftmargin\leftmarginiii
+              \labelwidth\leftmarginiii
+              \advance\labelwidth-\labelsep
+              \topsep    1\p@ \@plus 0.5\p@ \@minus 0.5\p@
+              \parsep    \z@
+              \partopsep 0.5\p@ \@plus 0\p@ \@minus 0.5\p@
+              \itemsep \topsep}
+\def\@listiv {\leftmargin\leftmarginiv
+              \labelwidth\leftmarginiv
+              \advance\labelwidth-\labelsep}
+\def\@listv  {\leftmargin\leftmarginv
+              \labelwidth\leftmarginv
+              \advance\labelwidth-\labelsep}
+\def\@listvi {\leftmargin\leftmarginvi
+              \labelwidth\leftmarginvi
+              \advance\labelwidth-\labelsep}
+
+% --- Title Creation ---
+\providecommand{\maketitle}{}
+\renewcommand{\maketitle}{%
+  \par
+  \begingroup
+    \renewcommand{\thefootnote}{\fnsymbol{footnote}}
+    \renewcommand{\@makefnmark}{\hbox to \z@{$^{\@thefnmark}$\hss}}
+    \long\def\@makefntext##1{%
+      \parindent 1em\noindent
+      \hbox to 1.8em{\hss $\m@th ^{\@thefnmark}$}##1
+    }
+    \thispagestyle{empty}
+    \@maketitlehook
+    \@maketitle
+    \@thanks
+    \@notice
+  \endgroup
+  \let\maketitle\relax
+  \let\thanks\relax
+}
+
+\newcommand{\@maketitlehook}{}
+\newcommand{\makecaptitlehook}[1]{\renewcommand{\@maketitlehook}{#1}}
+
+\newcommand{\@toptitlebar}{%
+  \noindent
+  \raisebox{3.2\height}{\includegraphics[height=0.7cm]{logo.png}}%
+  \hfill
+  \raisebox{11.5\height}{\small\texttt{\today}}%
+  \par\kern-1in
+  {\color{black}\rule{\linewidth}{1.2pt}}%
+  \vskip 0pt
+}
+\newcommand{\@bottomtitlebar}{}
+
+\providecommand{\@maketitle}{}
+\renewcommand{\@maketitle}{%
+  \vbox{%
+    \hsize\textwidth
+    \linewidth\hsize
+    \vskip 0in
+    \@toptitlebar
+    \centering
+    {\LARGE\bf \@title\par}
+    \@bottomtitlebar
+    \if@anonymous
+      \begin{tabular}[t]{c}\bf\rule{\z@}{24\p@}
+        Anonymous Author(s) \\
+      \end{tabular}%
+    \else
+      \def\And{%
+        \end{tabular}\hfil\linebreak[0]\hfil%
+        \begin{tabular}[t]{c}\bf\rule{\z@}{24\p@}\ignorespaces%
+      }
+      \def\AND{%
+        \end{tabular}\hfil\linebreak[4]\hfil%
+        \begin{tabular}[t]{c}\bf\rule{\z@}{24\p@}\ignorespaces%
+      }
+      \begin{tabular}[t]{c}\bf\rule{\z@}{24\p@}\@author\end{tabular}%
+    \fi
+    \vskip 0.1in \@minus 0.1in
+  }
+}
+
+% --- Footer Notice String ---
+\newcommand{\@noticestring}{}
+\if@preprint
+  \renewcommand{\@noticestring}{Preprint. Work in progress.}
+\else
+  \if@final
+    \renewcommand{\@noticestring}{Final Version. \textcopyright\ \the\year\ \@author}
+  \else
+    \renewcommand{\@noticestring}{Draft version (\today). Do not distribute without permission.}
+  \fi
+\fi
+
+\newcommand{\ftype@noticebox}{8}
+\newcommand{\@notice}{%
+  \ifx\@noticestring\@empty\else
+    \enlargethispage{2\baselineskip}%
+    \@float{noticebox}[b]%
+      \footnotesize\@noticestring%
+    \end@float%
+  \fi
+}
+
+% --- Abstract Environment (Rounded colored box with tcolorbox) ---
+\renewenvironment{abstract}{%
+  \par\addvspace{\medskipamount}%
+  \begin{tcolorbox}[
+    colback=YuanshiShallowPurple!35,
+    colframe=YuanshiShallowPurple!35,
+    arc=8pt,
+    boxrule=0pt,
+    left=15pt,
+    right=15pt,
+    top=10pt,
+    bottom=10pt
+  ]
+  \setlength{\parskip}{5.5\p@}%
+}{%
+  \end{tcolorbox}%
+  \par\addvspace{\medskipamount}%
+}
+
+% --- Line Numbers for Drafts ---
+\if@preprint\else
+  \if@final\else
+    \NewEnviron{hide}{}
+    \let\ack\hide
+    \let\endack\endhide
+
+    \RequirePackage{lineno}
+    \linenumbers
+
+    \AtBeginDocument{%
+      \@ifpackageloaded{amsmath}{%
+        \newcommand*\patchAmsMathEnvironmentForLineno[1]{%
+          \expandafter\let\csname old#1\expandafter\endcsname\csname #1\endcsname
+          \expandafter\let\csname oldend#1\expandafter\endcsname\csname end#1\endcsname
+          \renewenvironment{#1}%
+                           {\linenomath\csname old#1\endcsname}%
+                           {\csname oldend#1\endcsname\endlinenomath}%
+        }%
+        \newcommand*\patchBothAmsMathEnvironmentsForLineno[1]{%
+          \patchAmsMathEnvironmentForLineno{#1}%
+          \patchAmsMathEnvironmentForLineno{#1*}%
+        }%
+        \patchBothAmsMathEnvironmentsForLineno{equation}%
+        \patchBothAmsMathEnvironmentsForLineno{align}%
+        \patchBothAmsMathEnvironmentsForLineno{flalign}%
+        \patchBothAmsMathEnvironmentsForLineno{alignat}%
+        \patchBothAmsMathEnvironmentsForLineno{gather}%
+        \patchBothAmsMathEnvironmentsForLineno{multline}%
+      }{}
+    }
+  \fi
+\fi
+
+\endinput

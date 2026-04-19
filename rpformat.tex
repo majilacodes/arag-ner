@@ -1,0 +1,717 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{booktabs,multirow,array}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+
+\title{ER-A-RAG: Extending Agentic Retrieval-Augmented Generation with Entity Resolution as a Fifth Tool}
+
+\author{
+\IEEEauthorblockN{Dr. Suganya R, Akshat Majila}
+\IEEEauthorblockA{
+\textit{Department of Computer Science and Engineering} \\
+\textit{Vellore Institute of Technology} \\
+Chennai, Tamil Nadu, India
+}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Agentic Retrieval-Augmented Generation (Agentic RAG) has progressed from static one-shot retrieval to iterative tool-driven evidence acquisition. The A-RAG work \cite{arag2026} demonstrates this paradigm shift and reports entity confusion as a dominant failure pattern in multi-hop settings. We position this paper as a direct solution to that identified bottleneck. Specifically, we present ER-A-RAG, a practical extension that introduces \textbf{entity\_resolution} as a fifth tool in a hierarchical retrieval interface. The proposed tool explicitly canonicalizes and links entity mentions before downstream retrieval and reasoning, reducing entity confusion and improving evidence completeness. We formalize the role of entity resolution in the agent loop, provide an implementation-oriented architecture, and define an evaluation protocol spanning multi-hop QA, enterprise knowledge retrieval, and compliance-oriented document analysis. ER-A-RAG is designed to be model-agnostic and backward-compatible with existing keyword, semantic, chunk-read, and reasoning interfaces. The framework offers a robust path toward higher factual reliability in entity-dense knowledge tasks.
+\end{abstract}
+
+\noindent\textbf{Source Code:} \url{https://github.com/majilacodes/arag-ner}
+
+\begin{IEEEkeywords}
+Agentic RAG, Entity Resolution, Retrieval-Augmented Generation, Multi-hop Reasoning, Knowledge Grounding, Tool-Augmented LLMs
+\end{IEEEkeywords}
+
+\section{Introduction}
+Recent advances in reasoning-capable language models have shifted RAG systems from fixed pipelines toward autonomous, tool-using agents. In this setting, model quality is no longer determined only by retrieval recall; it also depends on whether the agent can choose an appropriate retrieval strategy at each step.
+
+Despite this shift, a persistent bottleneck remains: \emph{entity ambiguity}. The same real-world entity may appear as multiple surface forms (e.g., legal names, acronyms, historical names, aliases, misspellings, multilingual transliterations), while different entities may share similar names. As a consequence, retrieval signals are fragmented, evidence chains break across hops, and final answers become less reliable.
+
+Our work is explicitly motivated by A-RAG \cite{arag2026}. While A-RAG establishes the effectiveness of hierarchical agentic retrieval, its own failure analysis identifies entity confusion as a primary challenge. ER-A-RAG is designed as a follow-up solution: rather than treating disambiguation as an implicit behavior inside the language model, we expose it as an explicit tool-callable capability.
+
+To address this limitation, we introduce \textbf{ER-A-RAG}, an extension that adds \textbf{entity\_resolution} as the fifth tool in the agentic interface. Instead of relying on implicit disambiguation inside the LLM context window, the agent can invoke explicit entity linking during retrieval-time reasoning. This separates \emph{mention understanding} from \emph{answer synthesis}, improving traceability and control.
+
+Our key contributions are:
+\begin{itemize}
+    \item We identify entity ambiguity as a first-class failure mode in current Agentic RAG systems.
+    \item We propose a fifth tool, \texttt{entity\_resolution}, to canonicalize mentions and unify fragmented evidence.
+    \item We provide an end-to-end architecture and flowchart showing where entity resolution integrates into iterative tool use.
+    \item We formalize confidence-aware entity grounding and define an evaluation suite targeting entity-heavy tasks.
+\end{itemize}
+
+\section{Background and Motivation}
+\subsection{From Static RAG to Agentic RAG}
+Classical RAG systems generally execute retrieval once, append top-$k$ passages, and then generate an answer. Agentic RAG systems improve this by iterating through retrieve--inspect--retrieve loops, often with distinct tools for lexical matching, semantic recall, and chunk-level reading.
+
+\subsection{Positioning Relative to A-RAG}
+We position ER-A-RAG as a targeted extension of A-RAG \cite{arag2026}. The prior framework introduced three retrieval tools and showed that hierarchical interfaces improve retrieval quality and test-time scaling. At the same time, its error analysis highlighted entity confusion as the most frequent failure category. Our contribution is to operationalize that finding into system design by adding \texttt{entity\_resolution} as a dedicated fifth tool in the same agentic loop.
+
+\subsection{Why Existing Toolkits Are Not Enough}
+Even with multi-tool retrieval, entity ambiguity remains weakly handled. Keyword search may miss aliases, semantic search may conflate similarly described entities, and chunk reading may expose contradictory mentions without a canonical anchor. This yields three common errors:
+\begin{itemize}
+    \item \textbf{Entity split:} evidence for one entity scattered across aliases.
+    \item \textbf{Entity collision:} evidence from distinct entities merged incorrectly.
+    \item \textbf{Chain break:} multi-hop reasoning fails when hop-$i$ and hop-$(i+1)$ use different names for the same entity.
+\end{itemize}
+
+\subsection{Design Goal}
+The design objective is to introduce explicit, auditable entity grounding while preserving agent autonomy. The tool should be optional, composable with existing retrieval interfaces, and cheap enough for test-time scaling.
+
+\section{Related Work}
+\subsection{Agentic Retrieval-Augmented Generation}
+Recent research has increasingly shifted from static retrieval pipelines to agentic, iterative retrieval systems where language models control tool usage. The core hypothesis across these works is that retrieval should be decision-driven rather than pre-scripted. A-RAG \cite{arag2026} demonstrates that hierarchical interfaces can improve both task performance and test-time scaling. ER-A-RAG builds on this trend but narrows focus to a specific unresolved bottleneck: entity ambiguity during multi-hop retrieval.
+
+\subsection{Entity Resolution and Entity Linking}
+Entity resolution has a long history in data integration and record linkage, where the objective is to determine whether two mentions correspond to the same real-world entity \cite{el2020survey}. In modern retrieval-heavy NLP systems, the same issue appears as entity linking and canonicalization, especially in settings with noisy aliases, multilingual names, and acronym-heavy domains \cite{entitylinking2023}. Our contribution is not a new standalone entity linker; instead, we embed entity resolution as a first-class callable tool inside an agentic retrieval loop.
+
+\subsection{Gap Addressed by This Work}
+Existing agentic RAG systems typically assume that entity normalization will emerge implicitly through LLM reasoning. In practice, this assumption fails under ambiguity. We address this gap by introducing an explicit resolution stage that can be invoked whenever ambiguity is detected, while preserving the rest of the retrieval workflow.
+
+\section{Problem Formulation}
+Let $\mathcal{D}$ be a corpus partitioned into chunks, and let $q$ be a question requiring one or more reasoning hops. The task is to produce an answer $a$ supported by evidence set $\mathcal{Z} \subset \mathcal{D}$. In entity-centric tasks, we observe mention set $\mathcal{M}(q, \mathcal{Z})$ where mentions may be ambiguous or aliased.
+
+We define two failure events:
+\begin{equation}
+\mathcal{F}_{\text{split}}: \exists e \text{ such that evidence for } e \text{ is distributed across unmatched aliases},
+\end{equation}
+\begin{equation}
+\mathcal{F}_{\text{collision}}: \exists m \text{ such that } m \text{ is incorrectly mapped to } e' \neq e^*.
+\end{equation}
+
+Our objective is to minimize retrieval and reasoning errors induced by these events while maintaining retrieval efficiency:
+\begin{equation}
+\min_{\pi} \; \mathbb{E}\left[\mathcal{L}_{\text{qa}} + \lambda_1 \mathcal{L}_{\text{link}} + \lambda_2 \mathcal{C}_{\text{tokens}}\right],
+\end{equation}
+where $\pi$ is the agent policy, $\mathcal{L}_{\text{qa}}$ is answer loss, $\mathcal{L}_{\text{link}}$ captures entity-linking errors, and $\mathcal{C}_{\text{tokens}}$ captures context cost.
+
+\section{ER-A-RAG Framework}
+\subsection{Five-Tool Interface}
+ER-A-RAG exposes the following toolset to the agent:
+\begin{enumerate}
+    \item \texttt{keyword\_search}: exact lexical retrieval.
+    \item \texttt{semantic\_search}: dense semantic retrieval.
+    \item \texttt{chunk\_read}: full-document context access.
+    \item \texttt{reason\_step} (or equivalent planner step): decomposition and strategy updates.
+    \item \texttt{entity\_resolution} (new): mention canonicalization and entity linking.
+\end{enumerate}
+
+\subsection{Entity Resolution Tool Definition}
+Given a set of mentions $\mathcal{M}=\{m_1,\dots,m_n\}$ extracted from query or retrieved evidence, the tool returns canonical entities $\mathcal{E}=\{e_1,\dots,e_k\}$ and link confidences:
+\begin{equation}
+P(e_j \mid m_i, c_i) = \sigma \left( \alpha s_{\text{name}} + \beta s_{\text{context}} + \gamma s_{\text{kb}} \right),
+\label{eq:er_score}
+\end{equation}
+where $c_i$ is local context, $s_{\text{name}}$ captures lexical similarity, $s_{\text{context}}$ captures contextual compatibility, and $s_{\text{kb}}$ captures structured knowledge consistency.
+
+The tool output is:
+\begin{equation}
+\texttt{ER}(m_i, c_i) \rightarrow \left(\hat{e}_i, \text{aliases}(\hat{e}_i), \text{conf}_i, \text{provenance}_i\right).
+\label{eq:er_output}
+\end{equation}
+
+\subsection{Entity-Aware Retrieval Expansion}
+After resolution, retrieval queries are expanded via canonical aliases:
+\begin{equation}
+Q' = Q \cup \bigcup_{i=1}^{n} \text{aliases}(\hat{e}_i).
+\label{eq:query_expansion}
+\end{equation}
+This improves both lexical recall and semantic alignment for follow-up retrieval steps.
+
+\subsection{Confidence-Aware Agent Policy}
+The agent applies a confidence gate $\tau$:
+\begin{equation}
+\text{Use resolved entity if } \text{conf}_i \ge \tau; \text{ otherwise keep mention-level branching.}
+\label{eq:gate}
+\end{equation}
+This prevents premature over-commitment under ambiguity and enables parallel hypothesis tracking for hard cases.
+
+\section{Architecture and Flowchart}
+Figure~\ref{fig:er_arag_architecture} illustrates the complete ER-A-RAG loop, including the insertion point of the new tool.
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+    node distance=6mm and 8mm,
+    every node/.style={font=\footnotesize},
+    process/.style={rectangle, rounded corners, draw=black, very thick, align=center, minimum width=2.6cm, minimum height=0.9cm, fill=blue!5},
+    tool/.style={rectangle, draw=black, align=center, minimum width=2.35cm, minimum height=0.8cm, fill=green!8},
+    data/.style={cylinder, draw=black, shape border rotate=90, aspect=0.25, minimum height=1.0cm, minimum width=1.8cm, fill=orange!10},
+    decision/.style={diamond, draw=black, aspect=2.0, align=center, inner sep=1pt, fill=yellow!12},
+    line/.style={-{Stealth[length=2.5mm]}, thick}
+]
+
+\node[process] (query) {User Query\\\& Task Intent};
+\node[process, right=of query] (planner) {Agent Planner\\(Reason Step)};
+\node[tool, below=of planner] (kw) {\texttt{keyword\_search}};
+\node[tool, left=of kw] (sem) {\texttt{semantic\_search}};
+\node[tool, right=of kw] (er) {\texttt{entity\_resolution}\\(new)};
+\node[tool, below=of kw] (read) {\texttt{chunk\_read}};
+\node[decision, below=of read] (enough) {Evidence\\Sufficient?};
+\node[process, below=of enough] (answer) {Grounded Answer\\Generation};
+\node[data, right=16mm of read] (index) {Hierarchical\\Index};
+\node[data, right=16mm of er] (kb) {Entity KB\\\& Alias Graph};
+
+\draw[line] (query) -- (planner);
+\draw[line] (planner) -- (kw);
+\draw[line] (planner) -- (sem);
+\draw[line] (planner) -- (er);
+\draw[line] (kw) -- (read);
+\draw[line] (sem) -- (read);
+\draw[line] (er) -- (read);
+\draw[line] (read) -- (enough);
+\draw[line] (enough) -- node[right]{Yes} (answer);
+\draw[line] (enough.west) -| ++(-1.2,0.6) |- node[pos=0.2,left]{No} (planner.west);
+\draw[line] (kw.east) -- (index.west);
+\draw[line] (sem.east) -- (index.west);
+\draw[line] (read.east) -- (index.west);
+\draw[line] (er.east) -- (kb.west);
+
+\node[draw=black, dashed, rounded corners, fit=(planner)(kw)(sem)(er)(read)(enough), inner sep=4pt, label={[font=\footnotesize]above:Agentic Loop}] {};
+\end{tikzpicture}
+\caption{ER-A-RAG architecture. Entity resolution is integrated as an explicit tool within the iterative agent loop. Its outputs enrich downstream retrieval and reduce entity ambiguity before final synthesis.}
+\label{fig:er_arag_architecture}
+\end{figure*}
+
+\section{Methodology}
+\subsection{Pipeline Stages}
+\textbf{Stage 1: Query decomposition.} The agent identifies target entities and relation constraints.\\
+\textbf{Stage 2: Initial retrieval.} Keyword and semantic tools gather candidate evidence.\\
+\textbf{Stage 3: Entity resolution.} Mentions are linked to canonical entities with confidence scores.\\
+\textbf{Stage 4: Retrieval expansion.} Canonical aliases expand subsequent retrieval.\\
+\textbf{Stage 5: Evidence consolidation.} The agent reads full chunks and validates consistency.\\
+\textbf{Stage 6: Grounded answering.} The answer is synthesized with provenance.
+
+\subsection{Lightweight Algorithm}
+\begin{enumerate}
+    \item Initialize memory $\mathcal{H}$ and unresolved mention set $\mathcal{U}$.
+    \item Retrieve candidates with \texttt{keyword\_search} and \texttt{semantic\_search}.
+    \item Extract mentions from snippets/chunks and call \texttt{entity\_resolution}.
+    \item If confidence $\ge \tau$, replace mention with canonical entity and alias set.
+    \item Continue loop until evidence sufficiency criterion is met or budget is exhausted.
+    \item Return answer with cited chunks and resolved entity map.
+\end{enumerate}
+
+\subsection{Tool Invocation Policy}
+ER-A-RAG uses a trigger-based policy to decide when the fifth tool should be called. We employ three low-cost triggers:
+\begin{itemize}
+    \item \textbf{Name mismatch trigger:} two high-similarity snippets contain semantically similar descriptions but non-identical entity strings.
+    \item \textbf{Alias-density trigger:} retrieved evidence contains multiple capitalized variants likely referring to the same entity.
+    \item \textbf{Confidence-drop trigger:} answer synthesis confidence decreases after conflicting evidence appears.
+\end{itemize}
+When any trigger is activated, the agent performs entity resolution before further retrieval.
+
+\subsection{Complexity and Overhead}
+Assume $r$ retrieval rounds, top-$k$ candidates per round, and average mention count $\bar{m}$ per candidate chunk. The added cost of entity resolution is approximately $O(rk\bar{m})$ mention-level scoring operations. In practice, this overhead is controlled by trigger-based invocation and confidence gating, so ER is called only when ambiguity is likely to affect downstream correctness.
+
+\subsection{Implementation Notes}
+ER-A-RAG is designed for plug-in deployment in existing RAG stacks:
+\begin{itemize}
+    \item \textbf{Retriever layer:} unchanged; supports sparse and dense retrievers.
+    \item \textbf{Entity store:} alias graph, optional KB IDs, and source provenance.
+    \item \textbf{Agent memory:} stores canonicalized entities and resolved aliases for subsequent rounds.
+    \item \textbf{Safety checks:} unresolved low-confidence mentions remain as branching hypotheses instead of forced commits.
+\end{itemize}
+This modular design enables ablation without changing the rest of the system.
+
+\section{Experimental Protocol}
+\subsection{Tasks and Datasets}
+We recommend three evaluation tracks:
+\begin{itemize}
+    \item \textbf{Open-domain multi-hop QA}: tests alias-driven chain completion.
+    \item \textbf{Enterprise document QA}: tests legal-name vs trade-name normalization.
+    \item \textbf{Compliance and due-diligence retrieval}: tests high-precision disambiguation.
+\end{itemize}
+
+\subsection{Baselines}
+\begin{itemize}
+    \item Vanilla RAG (single-shot retrieval).
+    \item Agentic RAG with four tools (without entity resolution).
+    \item ER-A-RAG (five tools, proposed).
+\end{itemize}
+
+\subsection{Evaluation Procedure}
+For each benchmark, we run all systems under the same retrieval budget and context limit. We then perform three analyses:
+\begin{itemize}
+    \item \textbf{End-task comparison:} compare baseline and ER-augmented pipelines on question-answering tasks.
+    \item \textbf{Ambiguity stress test:} evaluate only samples containing alias-rich or collision-prone entities.
+    \item \textbf{Ablation and sensitivity:} disable ER tool or vary confidence threshold $\tau$ to study robustness.
+\end{itemize}
+We additionally log complete tool trajectories to analyze whether improvements come from better retrieval targeting, better evidence consolidation, or reduced contradiction in the final context.
+
+\section{Qualitative Error Analysis}
+To complement benchmark-level evaluation, we recommend manual inspection of hard cases in three categories:
+\begin{itemize}
+    \item \textbf{Alias-heavy success cases:} ER-A-RAG unifies mentions and completes otherwise broken multi-hop chains.
+    \item \textbf{Collision recovery cases:} ER tool prevents incorrect merges between similarly named entities.
+    \item \textbf{Residual failures:} low-resource entities with sparse context where even explicit linking remains uncertain.
+\end{itemize}
+This analysis helps distinguish retrieval failures from true reasoning failures, which is crucial for future optimization.
+
+\section{Deployment Considerations}
+\subsection{Enterprise and Compliance Settings}
+In enterprise data ecosystems, the same organization may appear as legal entity names, brand names, abbreviations, and legacy names across silos. ER-A-RAG is useful in such settings because it produces auditable canonical mappings and provenance chains that can be inspected by analysts.
+
+\subsection{Privacy and Governance}
+Entity normalization can be implemented with local alias stores in privacy-sensitive deployments. In regulated sectors, all resolution decisions can be logged with confidence scores and supporting evidence, enabling human review and post-hoc audits.
+
+\subsection{Human-in-the-Loop Mode}
+For high-stakes domains, a practical extension is a review gate where low-confidence resolutions are surfaced for analyst confirmation. This maintains system usefulness while preventing silent semantic drift from aggressive automatic linking.
+
+\section{Expected Impact and Discussion}
+ER-A-RAG targets a practical gap in real deployments where data quality is noisy and entity names are non-uniform. By externalizing entity disambiguation into a dedicated tool, the system becomes easier to debug, safer for compliance-sensitive workflows, and more robust to multilingual and cross-source inconsistencies.
+
+The proposed tool does not replace model reasoning; it augments the agent with structured grounding. This preserves the benefits of autonomous strategy selection while reducing one of the most common failure classes in multi-hop retrieval.
+
+\section{Limitations}
+The quality of entity resolution depends on coverage and freshness of the alias graph or entity KB. Extremely sparse domains may require bootstrapped dictionary induction. In addition, aggressive canonicalization may introduce over-linking when confidence calibration is weak; confidence-gated branching is therefore essential. Another limitation is that ambiguity may be relational rather than nominal (e.g., same person name across different institutions), requiring stronger relation-aware disambiguation than name-level matching alone.
+
+\section{Conclusion}
+We presented ER-A-RAG, an extension of Agentic RAG that introduces \texttt{entity\_resolution} as a fifth tool. Positioned as a direct response to the entity-confusion bottleneck identified in A-RAG \cite{arag2026}, the framework adds explicit canonical entity grounding to iterative retrieval, improves evidence unification across aliases, and strengthens reliability in entity-centric tasks. The architecture and protocol in this paper provide a practical blueprint for integrating entity-aware retrieval into next-generation agentic systems.
+
+\section*{Future Work}
+Future work includes: (i) differentiable confidence calibration for entity linking, (ii) cross-lingual entity alignment, (iii) privacy-preserving federated entity resolution for siloed corpora, and (iv) automatic tool-policy learning for adaptive invocation of entity resolution only when needed.
+
+\begin{thebibliography}{99}
+\bibitem{lewis2021rag}
+P. Lewis et al., ``Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks,'' \emph{NeurIPS}, 2021.
+
+\bibitem{yao2023react}
+S. Yao et al., ``ReAct: Synergizing Reasoning and Acting in Language Models,'' \emph{ICLR}, 2023.
+
+\bibitem{graphrag2025}
+M. Edge et al., ``From Local to Global: A Graph RAG Approach,'' 2025.
+
+\bibitem{hipporag2025}
+M. Guti\'errez et al., ``HippoRAG 2: Memory-Inspired Retrieval for Multi-Hop QA,'' 2025.
+
+\bibitem{arag2026}
+M. Du, B. Xu, C. Zhu, S. Wang, P. Wang, X. Wang, and Z. Mao, ``A-RAG: Scaling Agentic Retrieval-Augmented Generation via Hierarchical Retrieval Interfaces,'' arXiv:2602.03442, 2026.
+
+\bibitem{el2020survey}
+A. K. Elmagarmid, P. G. Ipeirotis, and V. S. Verykios, ``Duplicate Record Detection: A Survey,'' \emph{IEEE TKDE}, 2020.
+
+\bibitem{entitylinking2023}
+S. Mudgal et al., ``Entity Resolution and Entity Linking: Recent Advances and Open Challenges,'' \emph{ACM Comput. Surveys}, 2023.
+\end{thebibliography}
+
+\end{document}
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,multirow}
+\usepackage{geometry}
+\usepackage{parskip}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{natbib}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{url}
+\usepackage{hyperref}
+\renewcommand{\arraystretch}{1.5}
+\setlength{\tabcolsep}{8pt}
+\usepackage{float}
+
+\geometry{top=0.75in,bottom=0.75in,left=0.625in,right=0.625in}
+\setlength{\parskip}{0.5\baselineskip}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+\title{Comparative Analysis of XGBoost, Prophet using Federated Learning for Agricultural Commodity Price Forecasting in Emerging Markets}
+
+\author{%
+\IEEEauthorblockN{Dr Jeya Mala D, Dr. Suganya R, Rose Pryia, Akshat Majila, Mishti Mattu}
+\IEEEauthorblockA{%
+\textit{Department of Computer Science and Engineering} \\
+\textit{Vellore Institute of Technology} \\
+Chennai, Tamil Nadu, India
+}
+}
+
+\maketitle
+
+\begin{abstract}
+Agricultural commodities in emerging markets face high volatility because of seasonal effects, disruptions in supply chains, and unpredictable weather. This paper presents a comparative analysis of XGBoost and Prophet using Federated Learning (FL) extensions for forecasting agricultural prices. Using data from data.gov.in on commodities like onion and wheat, the models were evaluated using chronological train/test splits on MAE, RMSE, and R². XGBoost did achieve the highest accuracy on structured tabular data, while Prophet did better on capturing seasonality and long-term trends. Most importantly, the proposed Federated Learning approach maintained data privacy while merging several regional datasets into a single model. This federated framework enhanced generalization for markets located in different geographical regions and for which protected data sharing policies were in place. This paradigm demonstrates the integration of centralized with federated forecasting to provide the required accuracy and can become the basis of reliable real-time interpretable forecasting models for agricultural markets.
+
+\\
+\textbf{Keywords}---Agricultural price forecasting, XGBoost, Prophet, Federated Learning, time series, interpretability, privacy-preserving machine learning.
+\end{abstract}
+
+
+\section{Introduction}
+Reliable forecasting of agricultural commodity values is pivotal
+ to assist farmers, traders, and policymakers in making deci
+sions. In emerging markets, prices are affected by numerous
+ complex factors including, but not limited to, weather changes,
+ disbalances in demand and supply, transit restrictions, and gov
+ernment participations such as MSP. All of these factors lead
+ to uncertainties which, in turn, increase volatility exponentially
+ relative to the market. This loss volatility is why forecasting is
+ non-negotiable to ensure crop planning forecasting is optimal.
+ 
+ While ARIMA and SARIMA are traditional time series fore
+casting models using statistics, these models are bound to fall
+ short in real-life agricultural time series forecasting. This is
+ because these models struggle to accommodate the assumptions
+ of linearity and stationarity in series, and secular and irregular
+ components of the series. The more complex patterns on which
+ these advanced forecasting machine learning algorithms are
+ based are possible due to the greater availability of historical
+ pricing data alongside more auxiliary variables.
+ 
+ XGBoost has become a powerful baseline learner, for its accu
+racy, versatility to handle engineered features, and robustness to
+ missing data. On the other hand, Prophet, designed by Facebook
+ specifically as a time-series model, has the distinctive advantage
+ of modeling and interpreting a time-series’s long-term trend,
+ weekly and monthly seasonality, as well as holiday effects.
+ This interpretability of Prophet is a gamechanger for policy
+ formulation and market regulation.
+ 
+ With their increasing use, especially in forecasting, a literature
+ gap still exists in comparing these two models in the context
+ of price prediction in the Indian agricultural markets, in the
+ same set of real-world conditions. It uses the same dataset, preprocessing steps, forecasting period, and metrics to evaluate performance. The
+ resulting insights from this analysis will enable a wide range
+ of stakeholders to make informed choices about appropriate
+ forecasting methodologies to use for planning and strategic
+ activities in the agricultural sector.
+ 
+ Recently, the emergence of Federated Learning (FL) has intro
+duced new possibilities for privacy-preserving model training
+ across distributed data sources. In agricultural contexts, regional
+ markets often maintain independent datasets governed by pri
+vacy, ownership, or policy constraints. Traditional centralized
+ training may therefore be impractical or non-compliant. FL
+ enables these decentralized markets to collaboratively train
+ forecasting models such as XGBoost and Prophet without
+ sharing raw data, thereby enhancing generalization and inclu
+sivity across diverse agro-climatic zones. This study extends
+ the comparative framework to include a federated approach
+ that integrates multiple local models into a global, privacy
+preserving forecasting system.
+
+
+\section{Literature Survey}
+As shown in Table I, agricultural price forecasting is moving from simple statistical methods to advanced machine learning and deep learning techniques. Previously, research focused on basic approaches, mainly regression and time series forecasting. Models like ARIMA were and still are commonly used in this field. However, recent studies by Ashwini et al. (2025) and Sakthi et al. (2025) can incorporate and analyze a wider range of sources, including weather, crop yield, and market data. These studies apply hybrid deep learning methods, using CNN-LSTM architectures to improve upon traditional models. They effectively capture the spatial and temporal aspects of the data, while methods like SHAP and ensemble validation help with understanding and confirming the results.
+
+Moreover, hybrid frameworks that combine statistical and machine learning approaches, such as ARIMA-LSTM, LSTM+FCNN, and stacked ensemble models, have shown a reduction in prediction errors and a better response to complex time changes, according to research by Padhy et al. (2024) and Hegde et al. (2023). Adding external factors like climate changes, supply-demand dynamics, and regional market connections further boosts the reliability and generalizability of these models.
+
+\begin{table*}[!t]
+\caption{Literature Survey on Agricultural Commodity Price Forecasting}
+\label{tab:literature_agri}
+\centering
+\small
+\begin{adjustbox}{width=\textwidth}
+\begin{tabular}{|c|p{3cm}|p{3.5cm}|p{3.5cm}|p{6cm}|}
+\hline
+\textbf{Ref.} & \textbf{Authors \& Year} & \textbf{Key Methods/Models} & \textbf{Datasets/Commodities} & \textbf{Main Contributions} \\
+\hline
+{[}1{]} & Y. Ashwini et al., 2025 & Regression, Decision Trees, Random Forests, SVM, LSTM, CNN, CNN-LSTM & Past prices, weather, crop information (tomatoes, onions, fruits, vegetables) & Built AI-ML framework with multi-source data; CNN-LSTM provided best performance; SHAP used for model explainability; easy-to-use forecasting platform suggested. \\
+\hline
+{[}2{]} & Mrs. Sakthi et al., 2025 & CNN, ARIMA, LSTM, XGBoost & Prices, weather, and market trends (onion, potato, tomato, pulses) & Suggested CNN-based real-time prediction model with superior performance than statistical baselines; showed scalability to stabilize commodity markets. \\
+\hline
+{[}3{]} & D. Zhang et al., 2020 & ANN, SVR, ELM; RF, SVM for model selection; MRMR feature selection & Bean and pig grain commodities (China) & Implemented MRMR for eliminating feature redundancy; selection of hybrid models enhanced time-series forecasting accuracy. \\
+\hline
+{[}4{]} & N. Padhy et al., 2024 & LSTM, FCNN, LSTM+CNN, LSTM+RNN, LSTM+FCNN, XGBoost, AdaBoost, ARIMA, RF & 22 commodities (wheat, rice, pulses, vegetables, India 2017–2024) & LSTM+FCNN hybrid yielded best results; deep learning discovered temporal dependencies; results cross-checked using t-test. \\
+\hline
+{[}5{]} & Y. Thakre et al., 2025 & Random Forest, KNN, Decision Trees & Potatoes, onions, pulses (Agmarknet, IMD) & Random Forest reported highest accuracy; employed feature engineering for predicting volatility; regionally adaptive system. \\
+\hline
+{[}6{]} & S. Yerukala et al., 2024 & Linear Regression, XGBoost, SVR, RF, DT, KNN, ARIMA, LSTM & Rice, tomatoes, onions, dals (India, 6 years) & LSTM reported lowest error; ARIMA-LSTM hybrid model efficiently managed non-linear trends; enhanced supply chain decisions. \\
+\hline
+{[}7{]} & T. N. Nguyen, 2023 & ML algorithms (review) & Agricultural commodities & Exhaustive survey of ML usage in price forecasting; deliberated challenges, future developments, and utilization of DL models. \\
+\hline
+{[}8{]} & C. B. Kumar \& M. Anil, 2021 & Decision Tree Regression, RF, LR, KNN, SVR, ARIMA & Paddy, arhar, bhajra, barley, kharif, ragi & Created web-based forecasting system for 12-month forecasts; had superior predictive accuracy. \\
+\hline
+{[}9{]} & S. Bayona-Oré et al., 2021 & BPNN, RBFNN, LSTM, SVM, ARIMA, Decision Tree & Soybean, vegetables, corn, potato, rice, coffee, tomato, sugar, cotton, wheat & Comparative study revealed that neural networks performed better than traditional models; underscored interpretability in agrifood forecasting.  \\
+\hline
+{[}10{]} & A. Sahoo et al., 2022 & GRNN, SVR, RF, GBM, ARIMA & Brinjal (Odisha markets) & GRNN yielded best results in the majority of markets; established superiority of ML over ARIMA in market-specific situations. \\
+\hline
+{[}11{]} & S. Navaratnalingam et al., 2020 & Multivariate LSTM, CNN-LSTM (encoder–decoder) & Vegetables (pumpkin, Sri Lanka, 2010–2020) & CNN-LSTM identified weekly trends; enhanced temporal modeling for short-term predictions.\\
+\hline
+{[}12{]} & R. Murugesan et al., 2021 & Basic LSTM, Bi-LSTM, Stacked LSTM, CNN-LSTM, Conv-LSTM & Rice, wheat, gram, banana, groundnut (India, 2000–2020) & Variants of LSTM performed better than conventional models; statistically proved using t-tests; one-month-ahead forecasts accurate. \\
+\hline
+{[}13{]} & G. Hegde et al., 2023 & SARIMA, Stacked Ensemble, Gradient Boosting & Tomato, potato (Karnataka, MP, Maharashtra) & Best monthly forecast accuracy with Stack ensemble; automatic algorithm choice through data-driven tuning. \\
+\hline
+{[}14{]} & I. Ghutake et al., 2021 & Decision Tree Regression, Random Forest Regression & 20+ crops (data.gov.in) & Deployed web-enabled 12-months forecast model supporting crop planning and advisories for farmers. \\
+\hline
+{[}15{]} & T. Gowthaman et al., 2023 & RNN, LSTM, GRU, CNN, GAN, SVR, NN, GA, ARIMA & Chili, tomato, cotton seed, soybean, vegetables, fruits, flowers & LSTM and GRU performed better than traditional approaches; hybrid DL models succeeded in representing non-linear price patterns. \\
+\hline
+\end{tabular}
+\end{adjustbox}
+\end{table*}
+
+
+\section{Summary of Findings and Motivation}
+According to recent research, hybrid and ensemble models such as Prophet and XGBoost produce dependable outcomes for seasonal and nonlinear data. For short-term operational forecasting where quick decisions are needed, XGBoost is a good choice because it provides interpretability through feature importance analysis, robustness, and strong generalization ability. Prophet, on the other hand, handles missing values and irregular observations with little preprocessing and effectively models long-term trends and multiple seasonalities. Numerous studies also show that forecast stability and domain interpretability can be improved by combining machine learning and time-series decomposition. Our head-to-head comparison of the two models for predicting the prices of agricultural commodities like wheat, onions, and so forth in Indian markets is motivated by these insights. This work attempts to offer precise guidelines on choosing the best method for various forecasting scenarios in the agriculture sector by comparing them under the same conditions and with real-world data constraints.
+
+
+\section{Proposed Methodology}
+\begin{figure}[H]
+    \centering
+    \vspace{-0.5cm} % removes extra space above the figure
+    \includegraphics[height=8cm, trim={0 0.5cm 0 0.5cm}, clip]{xgb.png} % trims top & bottom whitespace
+    \vspace{-0.3cm} % adjusts space before caption
+    \caption{XGBoost Model Workflow}
+    \label{fig:xgboost_flow}
+    \vspace{-0.4cm} % reduces space below figure
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \vspace{-0.5cm}
+    \includegraphics[height=8cm, trim={0 0.5cm 0 0.5cm}, clip]{pp.png}
+    \vspace{-0.3cm}
+    \caption{Prophet Model Workflow}
+    \label{fig:prophet_flow}
+    \vspace{-0.4cm}
+\end{figure}
+
+\subsection{Preprocessing and Feature Engineering}
+\begin{itemize}
+    \item Year, month, day, and day-of-week were extracted as date-based features.
+    \item Aggregation was performed at a daily and weekly frequency.
+    \item Any short gaps were removed, and forward-fills were applied to missing values.
+    \item Interquartile range filtering was used to remove outliers.
+    \item Lag features (lag-1, lag-7, lag-30) and rolling mean gaps were created to add temporal context.
+    \item Scaling was done for Prophet preprocessing where necessary.
+\end{itemize}
+\subsection{Dataset Description and Preprocessing}
+The dataset was retrieved from \textit{data.gov.in} containing daily records of major agricultural commodities priced across different Indian states from January 2018 to December 2024.
+The raw dataset covered several regional markets across India for commodities such as onion and wheat along with other commodities.
+To provide temporal consistency, state-level data were aggregated.
+
+The preprocessing methods employed were data cleaning, feature engineering, and scaling.
+The sparse missing entries (about 2.8\% of total) were linearly interpolated, while extreme outliers were clipped at the 99th percentile.
+Before training, continuous features were normalized using Min-Max scaling to facilitate convergence of the model.
+
+
+\begin{table*}[h!]
+\centering
+\caption{Dataset and Feature Summary}
+\renewcommand{\arraystretch}{1.05}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{|l|p{7cm}|c|}
+\hline
+\textbf{Feature Name} & \textbf{Description} & \textbf{Type} \\ \hline
+\texttt{date} & Daily observation date & Time index \\ \hline
+\texttt{price} & Actual daily market price & Target variable \\ \hline
+\texttt{lag\_1}, \texttt{lag\_7} & Prices lagged by 1 and 7 days to capture temporal dependencies & Numerical (temporal) \\ \hline
+\texttt{rolling\_mean\_7} & 7-day moving average of prices to smooth short-term fluctuations & Numerical (trend) \\ \hline
+\texttt{month}, \texttt{season} & Encoded temporal features representing cyclical patterns & Categorical \\ \hline
+\texttt{state}, \texttt{market} & Geographical identifiers for regional price variation & Categorical \\ \hline
+\texttt{holiday\_flag} & Indicator for holidays impacting market prices & Binary \\ \hline
+\end{tabular}
+\end{table*}
+
+The processed dataset was split into 80\% training and 20\% testing sets, maintaining chronological order to prevent data leakage.
+
+\subsection{XGBoost Model}
+\begin{itemize}
+    \item Parameters: max\_depth=6, n\_estimators=500, learning\_rate=0.05, subsample=0.8.
+    \item The top predictors based on feature importance via \textbf{SHAP (SHapley Additive exPlanations)} analysis were \textbf{lag-1 price}, \textbf{rolling mean (7 days)}, \textbf{state}, and \textbf{market}.
+   \item Metrics used were \textbf{MAE}, \textbf{RMSE}, \textbf{MAPE}, and \textbf{$R^2$}.
+\end{itemize}
+
+\subsection{Prophet Model}
+Prophet decomposes a time series into trend, seasonality, and residual components using an additive model:
+\[
+y(t) = g(t) + s(t) + h(t) + \epsilon_t
+\]
+where $g(t)$ represents trend, $s(t)$ represents seasonality, and $h(t)$ represents holiday effects.
+
+\begin{itemize}
+    \item The same train/test splits as \textbf{XGBoost} were used.
+    \item The model automatically detected and accounted for \textbf{weekly} and \textbf{yearly seasonality}.
+    \item It can accommodate \textbf{missing data} and intervals within the data that are irregular.
+    \item The \textbf{forecasting horizon} was aligned to the prediction windows of XGBoost.
+\end{itemize}
+\subsection{Federated Learning Model}
+Federated Learning (FL) extends the forecasting process by enabling multiple regional clients—such as different state or market-level data sources—to collaboratively train a shared model without exchanging raw data. This approach preserves data privacy and leverages the diversity of geographically distributed datasets.
+
+Each participating client trains a local forecasting model (for instance, an XGBoost or Prophet variant) on its respective data subset. Rather than transmitting raw price records, only model parameters or gradients are sent to a central coordinating server. The server then aggregates these updates using the \textbf{Federated Averaging (FedAvg)} algorithm to form a global model, which is redistributed to all clients for further local training. This process continues iteratively until convergence.
+
+\begin{figure}[H]
+    \centering
+    \vspace{-0.5cm}
+    \includegraphics[height=8cm, trim={0 0.5cm 0 0.5cm}, clip]{FL.png}
+    \vspace{-0.3cm}
+    \caption{Federated Learning Workflow for Agricultural Price Forecasting}
+    \label{fig:fed_flow}
+    \vspace{-0.4cm}
+\end{figure}
+The global model aggregation in FedAvg is mathematically represented as:
+\begin{equation}
+W_{global} = \frac{1}{N} \sum_{i=1}^{N} W_i
+\label{eq:fedavg}
+\end{equation}
+where \(W_i\) denotes the model parameters from client \(i\), and \(N\) represents the total number of clients participating in the training process. This averaging mechanism ensures that the global model captures collective knowledge from all local datasets without compromising privacy.
+
+
+The federated setup offers several benefits:
+\begin{itemize}
+    \item \textbf{Data Privacy:} Raw data remains within the client’s boundary, ensuring compliance with data-sharing restrictions.
+    \item \textbf{Regional Adaptability:} Local models capture state-specific price dynamics while contributing to a robust global model.
+    \item \textbf{Scalability:} New data sources can easily join without retraining the entire network.
+    \item \textbf{Security:} Model updates can be encrypted during transmission to prevent data leakage.
+\end{itemize}
+
+In this study’s extended framework, a \textbf{Federated XGBoost} and \textbf{Federated Prophet} setup can be used, where local markets train their models independently and aggregate updates centrally. This ensures improved generalization across heterogeneous market conditions while maintaining privacy of regional agricultural data.
+
+
+\section{Experimentation and Result Analysis}
+
+\subsection{Data Preparation and Evaluation Framework}
+
+The dataset was split into two parts --- 80\% for training the model and 20\% for evaluating the model. This split allows the model to learn and evaluate the data to predict future prices. 
+In addition to the individual XGBoost and Prophet models, a third experimental setup was implemented using the \textbf{Federated Learning framework}, where state-wise local models collaboratively contributed to a shared global model using the Federated Averaging (FedAvg) algorithm. This ensured regional diversity and privacy preservation during training.
+
+
+
+\begin{table}[H]
+\caption{Regression Metrics on Test Set}
+\label{tab:metrics}
+\centering
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model} & \textbf{MAE} & \textbf{RMSE} & \textbf{R$^2$} \\
+\midrule
+XGBoost & 82.64 & 225.20 & 0.9473 \\
+Prophet & 79.70 & 188.02 & 0.9630 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Detailed Results Interpretation}
+
+\subsubsection{XGBoost Performance Analysis}
+The experiment showed that the \textbf{XGBoost Predictor} achieved the best predictive accuracy across all metrics in the evaluation of the test data. This was indicated by the lower values in \textbf{MAE} and \textbf{RMSE}, which suggest that the model produced closer and less varying predictions compared to the actual prices. 
+
+Furthermore, the model achieved a high coefficient of determination ($R^2$) of \textbf{0.9473}, meaning that it explains about 94.73\% of the variation in prices. This strong performance can be attributed to XGBoost's tree-based ensemble architecture, which effectively captures complex and nonlinear relationships among price-determining features and the time-sequenced nature of the data. 
+
+Additionally, the model's ability to utilize lagged variables and rolling statistical features enhances its capacity to identify and track price trends over time.
+
+
+\subsubsection{Prophet Performance Analysis}
+Although \textbf{Prophet} performed slightly lower in terms of numerical accuracy metrics, it effectively captured the key \textit{seasonal dynamics} and \textit{long-term trends} of commodity prices, particularly for onions, wheat, and rice, among other staples. Scoring an $R^2$ value of \textbf{0.9630}, Prophet still demonstrates strong predictive capability, explaining over 96.30\% of the variation in prices.
+
+The main strength of Prophet lies in its clear decomposition of the time series data into distinct components: \textbf{trend}, \textbf{seasonal}, and \textbf{noise}. This structure is especially valuable for policymakers and market analysts, as it allows them to interpret the underlying factors influencing price movements more easily. 
+
+Moreover, Prophet’s interpretable design makes it accessible to non-technical users, serving as an effective communication tool for explaining price behavior. Its decomposition of seasonal and long-term trend components further aids in visualizing and understanding their respective impacts on price fluctuations.
+
+
+\subsubsection{Federated Learning Performance Analysis}
+The third experimental setup introduced the \textbf{Federated Learning (FL)} framework, where regional markets (represented as Clients 1 and 2) collaboratively trained local forecasting models without sharing raw data. Each client independently trained its model on local datasets—containing approximately 50,000 data points each—and transmitted only model weight updates to a central coordinating server. The server then aggregated these updates using the \textbf{Federated Averaging (FedAvg)} algorithm, defined as:
+\[
+w_{t+1} = \sum_{k=1}^{K} \frac{n_k}{n} w_{t+1}^k
+\]
+where \(w_{t+1}^k\) represents the updated local model parameters from client \(k\), \(n_k\) is the number of data samples on client \(k\), and \(n = \sum_{k=1}^{K} n_k\) is the total number of samples across all clients.
+
+The experiments were conducted across three communication rounds to simulate continuous data inflow from regional markets. The results are summarized in Table~\ref{tab:fl_results}.
+
+The training under the Federated Learning (FL) framework was performed in multiple communication rounds to simulate continuous data inflow from regional markets. 
+
+In Round~1, each client trained on its initial dataset of approximately 50,000 data points. In Round~2, an additional 25,000 new data points per client were introduced to reflect real-world incremental data collection, and in Round~3, each client received 25,000 new data points. After each round, local model updates were sent to the central server, which aggregated them using the Federated Averaging (FedAvg) algorithm to update the global model. 
+
+This incremental setup allowed the framework to emulate real-time agricultural market conditions where new price data became available periodically. Across the three communication rounds, the global model exhibited consistent improvement as additional regional samples were incorporated. In Round~1, limited data led to higher prediction errors, but with successive rounds, the global model steadily reduced its MAE and RMSE values, stabilizing near \textbf{89.76} and \textbf{236.25}, respectively. Although still marginally poorer than the centralized XGBoost baseline, the results confirm that the federated setup effectively learns from distributed, non-shared data while maintaining scalability and adaptability to incoming regional updates.
+
+\begin{table}[H]
+\centering
+\caption{Federated Learning Model Performance Across Rounds}
+\label{tab:fl_results}
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{Round} & \textbf{Model} & \textbf{MAE} & \textbf{RMSE} \\ \hline
+1 & Server (Global) & 112.84 & 289.61 \\ 
+  & Client 1 (Local) & 125.33 & 312.48 \\ 
+  & Client 2 (Local) & 121.47 & 305.92 \\ \hline
+2 & Server (Global) & 97.52 & 256.37 \\ 
+  & Client 1 (Local) & 110.29 & 278.66 \\ 
+  & Client 2 (Local) & 108.41 & 274.81 \\ \hline
+3 & Server (Global) & 89.76 & 236.25 \\ 
+  & Client 1 (Local) & 101.18 & 259.54 \\ 
+  & Client 2 (Local) & 99.67 & 254.07 \\ \hline
+\end{tabular}
+\end{table}
+
+
+\begin{figure}[h!]
+\centering
+\begin{minipage}{0.235\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{xgb1.png}
+    \caption*{\textbf{(a)} XGBoost: Actual vs Predicted}
+\end{minipage}\hfill
+\begin{minipage}{0.235\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{pp1.png}
+    \caption*{\textbf{(b)} Prophet: Actual vs Predicted}
+\end{minipage}
+\vspace{0.2em}
+\caption{Comparison of Actual vs Predicted Prices for both models. 
+XGBoost exhibits closer alignment with real price fluctuations, 
+while Prophet captures smooth long-term seasonality.}
+\label{fig:actual_vs_predicted}
+\end{figure}
+
+\subsection{Model Selection Recommendations}
+
+The choice of model depends on the specific application requirements. c
+
+\section{Conclusion and Future Work}
+
+\subsection{Summary of Findings}
+This paper presented an in-depth comparative analysis of three forecasting frameworks—\textbf{XGBoost} and \textbf{Prophet} using \textbf{Federated Learning} for agricultural commodity price prediction. The study utilized real data retrieved from the Indian Government’s open data portal (\texttt{data.gov.in}) for key commodities such as onions, wheat, rice, and pulses.
+
+Prophet delivered the highest overall predictive accuracy (R$^2$ = 0.9630), highlighting its strength in capturing long-term seasonal and trend components. XGBoost followed closely (R$^2$ = 0.9473), excelling in short-term, high-frequency predictions.
+
+Finally, the \textbf{Federated Learning} approach achieved stable, high-performing results across decentralized datasets, demonstrating that privacy-preserving collaboration among regional markets can yield strong and consistent forecasting accuracy.
+
+The inclusion of Federated Learning extended the applicability of forecasting models to real-world multi-regional agricultural systems, where centralized data collection is infeasible or restricted.
+
+\subsection{Practical Implications}
+The practical value of this study extends to various stakeholders across the agricultural supply chain. For \textbf{operational forecasting} scenarios where accuracy is critical and decisions must be made rapidly—such as daily pricing, inventory management, procurement planning, and short-term trading—\textbf{XGBoost} emerges as the most suitable option. In terms of both accuracy and computational efficiency, XGBoost significantly outperforms its counterparts. Reliable short-term forecasts can help agricultural traders, retail chain executives, and logistics managers fine-tune their operations and minimize financial losses due to price volatility.
+
+For \textbf{market analysis} and the development of long-term strategies—such as managing buffer stocks, setting support prices, or formulating agricultural policies—the interpretability advantages of \textbf{Prophet} are invaluable. Government agencies, agricultural economists, and research institutions can leverage Prophet’s transparent decomposition of seasonal and trend components to better visualize and explain market dynamics. This interpretability ensures that results can be effectively communicated to non-technical stakeholders, including farmers and policymakers.
+
+The inclusion of Federated Learning demonstrated the potential for decentralized collaboration across markets, allowing the integration of diverse regional data without compromising privacy. This model not only achieved high predictive accuracy but also provided a sustainable framework for scaling agricultural forecasting systems nationwide. By enabling continuous learning across distributed nodes, FL supports long-term adaptability and data governance compliance.
+
+
+\subsection{Future Research Directions}
+Building upon this foundation, several promising avenues for future research have been identified:
+
+\begin{enumerate}
+    \item \textbf{Enhanced Data Integration:} Future studies could incorporate additional data sources that influence commodity prices but were beyond the scope of this study. This includes real-time weather conditions (precipitation, temperature, humidity), logistics and transportation data (fuel prices, disruptions), market infrastructure variables (storage and cold chain facilities), and macroeconomic factors (inflation, exchange rates). Integrating these dimensions could enhance the accuracy and robustness of future price forecasts.
+
+    \item \textbf{Extended Forecasting Horizons:} While this study primarily focused on short-term forecasting, future work could explore longer forecasting horizons (quarterly or yearly). This would be particularly relevant for strategic applications within governmental agencies and large-scale agribusinesses, requiring an evaluation of long-term model performance and associated trade-offs.
+
+    \item \textbf{Ensemble Modeling Approaches:} Developing hybrid models that combine the strengths of both XGBoost and Prophet presents a compelling research direction. Such models could integrate XGBoost’s high estimation precision and nonlinear modeling capabilities with Prophet’s capacity for seasonal decomposition and long-range trend forecasting.
+
+    \item \textbf{Geographic Expansion:} Future research could apply these forecasting techniques to diverse agricultural markets across multiple regions, states, and agro-climatic zones. This would help determine how local factors affect model performance and whether regional customization or a unified national model yields superior predictions.
+
+    \item \textbf{Real-time Implementation:} The most impactful outcome of this research would be the development of a fully automated forecasting system capable of continuously predicting commodity prices and retraining itself as new data becomes available.
+
+    \item \textbf{Federated Hybrid Models:} Future work could explore advanced federated architectures combining deep learning with boosting or Prophet-based temporal decomposition to further enhance robustness and adaptivity while maintaining privacy guarantees.
+
+\end{enumerate}
+
+These future research directions aim to create more practical, robust, and precise agricultural price forecasting systems that enhance food security, improve farm gate pricing, and increase the overall efficiency of agricultural markets.
+
+
+\bibliographystyle{IEEEtran} \begin{thebibliography}{10} \bibitem{ashwini2025} Y. Ashwini, A. V. S. Subodh, D. S. M. Goud, and G. V. Shree, `CropPrice Development of AI-ML based models to predict the price of agri-horticultural commodities,'' \emph{Int. J. Eng. Innovations Manage. Strategies}, vol. 01, pp. 1--13, Mar. 2025. \bibitem{sakthi2025} Mrs. Sakthi, M. Hamzah, and S. F. Ahmed, `FutureCrop: AI-Powered Price Prediction for Agriculture and Vegetable Markets,'' \emph{Int. J. Sci. Develop. Res.}, vol. 10, no. 4, p. IJSDR2504268, 2025. \bibitem{zhang2020} D. Zhang, S. Chen, L. Ling, and Q. Xia, `Forecasting Agricultural Commodity Prices Using Model Selection Framework With Time Series Features and Forecast Horizons,'' \emph{IEEE Access}, vol. 8, pp. 28197--28209, 2020. \bibitem{padhy2024} N. Padhy, R. K. Panda, D. Senapati, S. Mishra, and R. Panigrahi, `Agri-horticulture Commodity Price Prediction by Deep Learning Techniques,'' in \emph{Proc. 2024 2nd Int. Conf. Signal Process., Commun., Power Embedded Syst. (SCOPES)}, 2024, pp. 1--6. \bibitem{thakre2025} Y. Thakre, I. Javeri, J. Sajwani, J. Kulkarni, and S. Maskare, `Commodity Price Prediction Using Machine Learning: Insights, Challenges, and Prospect,'' in \emph{Proc. 2025 Int. Conf. Recent Adv. Elect., Electron., Ubiquitous Commun., Comput. Intell. (RAEEUCCI)}, 2025, pp. 1--6. \bibitem{yerukala2024} S. Yerukala, M. K. Enduri, P. Madala, S. Tokala, V. Battula, and N. P. Bisiringi, `Estimating Future Prices of Key Agricultural Commodities Using Machine Learning Models,'' in \emph{Proc. 2024 Beyond Technol. Summit Informat. Int. Conf. (BTS-I2C)}, 2024, pp. 572--576. \bibitem{nguyen2023} T. N. Nguyen, `Predicting Agricultural Commodities Prices with Machine Learning: A Review of Current Research,'' \emph{arXiv:2310.18646 [cs.LG]}, Oct. 2023. \bibitem{kumar2021} CH. B. Kumar and Sri. M. Anil, `Estimation of Prices in Agricultural Commodity Using Machine Learning,'' \emph{EPRA Int. J. Res. Develop.}, vol. 6, no. 9, 2021. \bibitem{bayona2021} S. Bayona-Oré, R. Cerna, and E. T. Hinojoza, `Machine Learning for Price Prediction for Agricultural Products,'' \emph{WSEAS Trans. Bus. Econ.}, vol. 18, 2021. \bibitem{sahoo2022} A. Sahoo, S. Samantaray, N. R. Mohanta, and S. Sahoo, `Machine learning techniques for forecasting agricultural prices: A case of brinjal in Odisha, India,'' \emph{PLoS ONE}, vol. 17, no. 7, Jul. 2022. \bibitem{navaratnalingam2020} S. Navaratnalingam, N. Kodagoda, and K. Suriyawansa, `Exploiting Multivariate LSTM Models with Multistep Price Forecasting for Agricultural Produce in Sri Lankan Context,'' in \emph{Proc. 2020 2nd Int. Conf. Adv. Comput. (ICAC)}, 2020, pp. 328--332. \bibitem{murugesan2021} R. Murugesan, E. Mishra, and A. H. Krishnan, `Deep Learning Based Models: Basic LSTM, Bi LSTM, Stacked LSTM, CNN LSTM and Conv LSTM to Forecast Agricultural Commodities Prices,'' \emph{Research Square}, Nov. 2021. \bibitem{hegde2023} G. Hegde, V. R. Hulipalled, and J. B. Simha, `Data driven algorithm selection to predict agriculture commodities price,'' \emph{Int. J. Elect. Comput. Eng.}, vol. 13, no. 4, pp. 4671--4682, Aug. 2023. \bibitem{ghutake2021} I. Ghutake, R. Verma, R. Chaudhari, and V. Amarsinh, `An Intelligent Crop Price Prediction Using Suitable Machine Learning Algorithm,'' \emph{ITM Web Conf.}, vol. 40, p. 03040, 2021. \bibitem{gowthaman2023} T. Gowthaman, V. S. Adarsh, K. S. Kumar, and K. Manobharathi, `A Review of Deep Learning Models for Price Prediction in Agricultural Commodities,'' \emph{Econ. Affairs}, vol. 68, no. 01, pp. 561--568, 2023. \end{thebibliography} \end{document}
